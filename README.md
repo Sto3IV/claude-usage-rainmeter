@@ -72,7 +72,7 @@ Each fetcher automatically loads credentials from local environment variables or
 | --- | --- | --- |
 | **DeepSeek** | `DEEPSEEK_API_KEY` | `%USERPROFILE%\.deepseek\credentials.json` (`{"api_key": "sk-..."}`) |
 | **Grok** | `GROK_AUTH` or `XAI_API_KEY` | `%USERPROFILE%\.grok\auth.json` |
-| **Antigravity** | Auto-detected | Local Antigravity language server process |
+| **Antigravity** | Auto-detected | `%USERPROFILE%\.gemini\<app_data_dir>\daemon\hub_<port>.json` (`csrfToken`), `--csrf_token` on pre-2.37 builds |
 | **Claude** | `CLAUDE_CODE_OAUTH_TOKEN` | `%USERPROFILE%\.claude\.credentials.json` |
 
 ### Setting Up DeepSeek API Key
@@ -128,17 +128,17 @@ All fetch engines and data parsing contracts include comprehensive automated uni
 # DeepSeek balance fetcher test suite (17 tests)
 py -3 -m unittest discover -s Skins/AIUsageLimits/DeepSeek/tests
 
-# Antigravity Gemini quota test suite (22 tests)
+# Antigravity Gemini quota test suite (26 tests)
 py -3 -m unittest discover -s Skins/AIUsageLimits/Antigravity/tests
 
-# Grok billing test suite (18 tests)
+# Grok billing test suite (32 tests)
 py -3 -m unittest discover -s Skins/AIUsageLimits/Grok/tests
 
-# Claude legacy test suite (32 tests)
+# Claude legacy test suite (22 tests)
 py -3 -m unittest discover -s Skins/AIUsageLimits/Claude/tests
 ```
 
-All 89 unit tests run hermetically with zero external network calls using pre-recorded fixtures.
+All 97 unit tests run hermetically with zero external network calls using pre-recorded fixtures.
 
 ---
 

@@ -98,7 +98,7 @@ class HttpAndBuildTests(unittest.TestCase):
     def test_http_401_is_explicit(self) -> None:
         snap = fetch.snapshot_from_http(401, b"{}")
         self.assertFalse(snap["ok"])
-        self.assertIn("expired", snap["error"].lower())
+        self.assertIn("token", snap["error"].lower())
         self.assertNotIn("session_used", snap)
 
     def test_http_429_is_explicit(self) -> None:
@@ -160,6 +160,143 @@ class ClassifyTests(unittest.TestCase):
             "ide",
         )
         self.assertEqual(fetch._extract_csrf("--csrf_token abc-def --extension_server_port 1"), "abc-def")
+
+
+class DiscoveryTests(unittest.TestCase):
+    """The 2.37+ handshake: the CSRF token moved into the daemon folder.
+
+    Regression cover for the freeze of 2 Dec 2026 -- the language server stopped
+    passing --csrf_token on its command line and started enforcing the check, so
+    every poll came back 401 and carry_forward kept repainting the last good
+    percentages as though they were live.
+    """
+
+    def setUp(self) -> None:
+        import tempfile
+
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.dir = Path(self._tmp.name)
+
+    def _write(self, name: str, payload: dict, mtime: float | None = None) -> Path:
+        path = self.dir / name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def test_reads_token_and_both_ports(self) -> None:
+        record = fetch.read_discovery(
+            self._write(
+                "hub_50001.json",
+                {
+                    "pid": 4242,
+                    "httpPort": 50001,
+                    "httpsPort": 50000,
+                    "lsVersion": "2.39.0",
+                    "csrfToken": "token-new",
+                },
+            )
+        )
+        assert record is not None
+        self.assertEqual(record["pid"], 4242)
+        self.assertEqual(record["csrf"], "token-new")
+        self.assertEqual(record["http_port"], 50001)
+        self.assertEqual(record["https_port"], 50000)
+        self.assertEqual(record["version"], "2.39.0")
+
+    def test_record_is_matched_by_pid_not_by_port_or_age(self) -> None:
+        self._write(
+            "hub_1111.json",
+            {"pid": 9999, "httpPort": 1111, "csrfToken": "someone-else"},
+            mtime=5000,
+        )
+        self._write("hub_50001.json", {"pid": 4242, "httpPort": 58566, "csrfToken": "ours"})
+        record = fetch.discovery_for({"pid": 4242}, dirs=[self.dir])
+        assert record is not None
+        self.assertEqual(record["csrf"], "ours")
+
+    def test_newest_file_wins_for_a_reused_pid(self) -> None:
+        self._write("hub_3.json", {"pid": 7, "httpPort": 3, "csrfToken": "stale"}, mtime=1000)
+        self._write("hub_4.json", {"pid": 7, "httpPort": 4, "csrfToken": "fresh"}, mtime=2000)
+        record = fetch.discovery_for({"pid": 7}, dirs=[self.dir])
+        assert record is not None
+        self.assertEqual(record["csrf"], "fresh")
+
+    def test_files_without_a_usable_token_are_ignored(self) -> None:
+        (self.dir / "hub_1.json").write_text("{not json", encoding="utf-8")
+        self._write("hub_2.json", {"pid": 4242, "httpPort": 2})
+        self._write("hub_3.json", {"pid": 4242, "httpPort": 3, "csrfToken": "   "})
+        self.assertIsNone(fetch.discovery_for({"pid": 4242}, dirs=[self.dir]))
+
+    def test_missing_daemon_folder_is_not_an_error(self) -> None:
+        self.assertIsNone(fetch.discovery_for({"pid": 4242}, dirs=[self.dir / "absent"]))
+
+    def test_daemon_folder_follows_app_data_dir(self) -> None:
+        dirs = fetch.daemon_dirs({"app_data_dir": "antigravity-ide"})
+        self.assertEqual(dirs[0], Path.home() / ".gemini" / "antigravity-ide" / "daemon")
+        self.assertIn(Path.home() / ".gemini" / "antigravity" / "daemon", dirs)
+        command = r"language_server.exe --standalone --app_data_dir antigravity --https_server_port 0"
+        self.assertEqual(fetch._extract_app_data_dir(command), "antigravity")
+        self.assertEqual(fetch._extract_app_data_dir("--app_data_dir=antigravity-cli"), "antigravity-cli")
+        self.assertEqual(fetch._extract_app_data_dir("--standalone"), "")
+
+    def test_snapshot_uses_the_discovered_token_and_http_port(self) -> None:
+        body = (FIXTURES / "valid_quota.json").read_bytes()
+        captured: dict = {}
+
+        def opener(url, headers, timeout, data=None):
+            captured.setdefault("urls", []).append(url)
+            captured["headers"] = dict(headers)
+            return 200, body
+
+        snap = fetch.build_snapshot(
+            opener=opener,
+            now=datetime(2099, 1, 1, 10, 0, tzinfo=timezone.utc),
+            process_lister=lambda: [
+                {
+                    "pid": 4242,
+                    "kind": "app",
+                    "csrf": "",
+                    "app_data_dir": "antigravity",
+                    "command": "--app_data_dir antigravity",
+                }
+            ],
+            port_lister=lambda pid: self.fail("netstat is not needed once ports are published"),
+            discovery_finder=lambda server: {
+                "pid": 4242,
+                "csrf": "discovery-token",
+                "http_port": 58566,
+                "https_port": 58565,
+            },
+        )
+        self.assertTrue(snap["ok"])
+        self.assertEqual(
+            captured["urls"][0],
+            f"http://127.0.0.1:58566{fetch.CONNECT_PATH}/{fetch.SUMMARY_RPC}",
+        )
+        self.assertEqual(captured["headers"]["X-Codeium-Csrf-Token"], "discovery-token")
+        self.assertEqual(captured["headers"]["X-Antigravity-Csrf-Token"], "discovery-token")
+
+    def test_netstat_is_the_fallback_when_no_ports_are_published(self) -> None:
+        body = (FIXTURES / "valid_quota.json").read_bytes()
+        captured: dict = {}
+
+        def opener(url, headers, timeout, data=None):
+            captured["url"] = url
+            return 200, body
+
+        snap = fetch.build_snapshot(
+            opener=opener,
+            now=datetime(2099, 1, 1, 10, 0, tzinfo=timezone.utc),
+            process_lister=lambda: [
+                {"pid": 4242, "kind": "app", "csrf": "", "app_data_dir": "antigravity"}
+            ],
+            port_lister=lambda pid: [64944],
+            discovery_finder=lambda server: None,
+        )
+        self.assertTrue(snap["ok"])
+        self.assertTrue(captured["url"].startswith("https://127.0.0.1:64944"), captured["url"])
 
 
 class CarryForwardTests(unittest.TestCase):

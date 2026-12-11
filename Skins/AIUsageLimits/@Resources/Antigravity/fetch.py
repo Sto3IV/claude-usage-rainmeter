@@ -4,6 +4,14 @@ Primary: local language_server RetrieveUserQuotaSummary (Antigravity app, then I
 Used percent is 100 - remainingFraction*100, clamped 0-100.
 The skin follows Claude: Session (5h) used, then Weekly (7d) used, Gemini group.
 A failure is an explicit error, never a fake 0%.
+
+The language server only answers loopback RPCs that carry its CSRF token. Up to
+2.36 that token was a --csrf_token argument, so reading the command line was
+enough. 2.37 moved it into the daemon discovery file the app writes on every
+start -- ~/.gemini/<app_data_dir>/daemon/hub_<httpPort>.json, field "csrfToken"
+-- and began enforcing the check, so a command-line-only fetcher got a bare 401
+on every poll and the skin silently froze at the last good reading. Both sources
+are read now, the discovery file first.
 """
 
 from __future__ import annotations
@@ -27,6 +35,12 @@ CONNECT_PATH = "/exa.language_server_pb.LanguageServerService"
 SUMMARY_RPC = "RetrieveUserQuotaSummary"
 STATUS_RPC = "GetUserStatus"
 PROCESS_NAMES = ("language_server.exe", "language_server_windows_x64.exe")
+
+# Where the app publishes the discovery file for its language server. The folder
+# name is the --app_data_dir argument; these are the names it uses in practice.
+DAEMON_SUBDIR = "daemon"
+DISCOVERY_GLOBS = ("hub_*.json", "ls_*.json")
+FALLBACK_APP_DATA_DIRS = ("antigravity", "antigravity-ide", "antigravity-cli")
 
 Opener = Callable[[str, Mapping[str, str], float, Optional[bytes]], tuple[int, bytes]]
 
@@ -183,6 +197,86 @@ def _extract_csrf(command_line: str) -> str:
     return (match.group(1) if match else "").strip()
 
 
+def _extract_app_data_dir(command_line: str) -> str:
+    """The --app_data_dir name, which also names the ~/.gemini/<name> folder."""
+    match = re.search(
+        r"--app_data_dir(?:\s+|=)(\"[^\"]+\"|\S+)",
+        command_line,
+        flags=re.IGNORECASE,
+    )
+    return (match.group(1) if match else "").strip().strip('"')
+
+
+def daemon_dirs(server: Mapping[str, Any]) -> list[Path]:
+    """Folders where the app may have published this server's discovery file."""
+    names: list[str] = []
+    primary = str(server.get("app_data_dir") or "").strip()
+    for name in (primary, *FALLBACK_APP_DATA_DIRS):
+        if name and name not in names:
+            names.append(name)
+    root = Path.home() / ".gemini"
+    return [root / name / DAEMON_SUBDIR for name in names]
+
+
+def read_discovery(path: os.PathLike[str] | str) -> Optional[dict[str, Any]]:
+    """Normalize one discovery file, or None when it carries nothing usable."""
+    try:
+        loaded = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(loaded, dict):
+        return None
+    try:
+        pid = int(loaded.get("pid") or 0)
+    except (TypeError, ValueError):
+        return None
+    token = loaded.get("csrfToken")
+    if pid <= 0 or not isinstance(token, str) or not token.strip():
+        return None
+    record: dict[str, Any] = {"pid": pid, "csrf": token.strip()}
+    for key, field in (("http_port", "httpPort"), ("https_port", "httpsPort")):
+        try:
+            port = int(loaded.get(field) or 0)
+        except (TypeError, ValueError):
+            port = 0
+        if port > 0:
+            record[key] = port
+    version = loaded.get("lsVersion")
+    if isinstance(version, str) and version.strip():
+        record["version"] = version.strip()
+    return record
+
+
+def discovery_for(
+    server: Mapping[str, Any],
+    dirs: Optional[Iterable[os.PathLike[str] | str]] = None,
+) -> Optional[dict[str, Any]]:
+    """Discovery record published by this language server, if there is one.
+
+    Matching is by PID: the port changes on every restart and the daemon folder
+    accumulates one stale hub_*.json per past run, so a port or "newest file"
+    guess would attach another session's token.
+    """
+    pid = int(server.get("pid") or 0)
+    if pid <= 0:
+        return None
+    candidates = [Path(directory) for directory in dirs] if dirs is not None else daemon_dirs(server)
+    newest: Optional[tuple[float, dict[str, Any]]] = None
+    for directory in candidates:
+        for pattern in DISCOVERY_GLOBS:
+            for path in directory.glob(pattern):
+                record = read_discovery(path)
+                if record is None or record["pid"] != pid:
+                    continue
+                try:
+                    stamp = path.stat().st_mtime
+                except OSError:
+                    stamp = 0.0
+                if newest is None or stamp > newest[0]:
+                    newest = (stamp, record)
+    return newest[1] if newest else None
+
+
 def list_language_server_processes() -> list[dict[str, Any]]:
     script = (
         "Get-CimInstance Win32_Process | "
@@ -224,6 +318,7 @@ def list_language_server_processes() -> list[dict[str, Any]]:
                 "command": command,
                 "kind": _classify_kind(command),
                 "csrf": _extract_csrf(command),
+                "app_data_dir": _extract_app_data_dir(command),
             }
         )
     return found
@@ -288,7 +383,10 @@ def _rpc_headers(csrf: str) -> dict[str, str]:
         "Accept": "application/json",
     }
     if csrf:
+        # 2.39 checks either spelling and accepts the same value in both; older
+        # builds only know the codeium one. Sending both keeps one code path.
         headers["X-Codeium-Csrf-Token"] = csrf
+        headers["X-Antigravity-Csrf-Token"] = csrf
     return headers
 
 
@@ -483,7 +581,10 @@ def parse_user_status(payload: Any, now: Optional[datetime] = None) -> dict[str,
 
 def snapshot_from_http(status: int, body: Any, now: Optional[datetime] = None, rpc: str = SUMMARY_RPC) -> dict[str, Any]:
     if status == 401:
-        return error_snapshot("Credentials expired -- sign in to Antigravity")
+        # The quota RPC is refused before it ever reaches the account: the token
+        # the server wants is not the one we sent. Telling the user to sign in
+        # again (the pre-2.37 wording) sent them hunting for a wrong problem.
+        return error_snapshot("Token rejected -- restart Antigravity")
     if status == 429:
         return error_snapshot("Rate limited")
     if status == 404:
@@ -527,6 +628,31 @@ def fetch_rpc(
     raise URLError("Antigravity language server request failed")
 
 
+def _probe_targets(server: Mapping[str, Any]) -> list[tuple[str, int]]:
+    """(scheme, port) pairs worth trying, most likely first.
+
+    The discovery record names the port that speaks HTTP and the one that speaks
+    HTTPS, so it is used alone when present: the netstat list cannot tell them
+    apart and probing the wrong scheme on the right port only adds a TLS
+    handshake error to the app log every poll.
+    """
+    http_port = int(server.get("http_port") or 0)
+    https_port = int(server.get("https_port") or 0)
+    targets: list[tuple[str, int]] = []
+    if http_port:
+        targets.append(("http", http_port))
+    if https_port:
+        targets.append(("https", https_port))
+    if targets:
+        return targets
+    for port in server.get("ports") or []:
+        for scheme in ("https", "http"):
+            candidate = (scheme, int(port))
+            if candidate not in targets:
+                targets.append(candidate)
+    return targets
+
+
 def _probe_server(
     server: Mapping[str, Any],
     opener: Optional[Opener],
@@ -534,18 +660,18 @@ def _probe_server(
     timeout: float,
 ) -> dict[str, Any]:
     csrf = str(server.get("csrf") or "")
-    ports = list(server.get("ports") or [])
     last_error = "Antigravity language server request failed"
-    for port in ports:
+    for scheme, port in _probe_targets(server):
         for rpc in (SUMMARY_RPC, STATUS_RPC):
             try:
                 status, body = fetch_rpc(
                     "127.0.0.1",
-                    int(port),
+                    port,
                     rpc,
                     csrf,
                     opener=opener,
                     timeout=timeout,
+                    schemes=(scheme,),
                 )
             except (URLError, OSError, TimeoutError, ValueError, ssl.SSLError):
                 continue
@@ -564,6 +690,9 @@ def build_snapshot(
     servers: Optional[list[Mapping[str, Any]]] = None,
     process_lister: Optional[Callable[[], list[dict[str, Any]]]] = None,
     port_lister: Optional[Callable[[int], list[int]]] = None,
+    discovery_finder: Optional[
+        Callable[[Mapping[str, Any]], Optional[Mapping[str, Any]]]
+    ] = None,
 ) -> dict[str, Any]:
     discovered: list[Mapping[str, Any]]
     if servers is not None:
@@ -571,10 +700,21 @@ def build_snapshot(
     else:
         lister = process_lister or list_language_server_processes
         ports_of = port_lister or list_listening_ports
+        find_discovery = discovery_finder or discovery_for
         discovered = []
         for process in lister():
             item = dict(process)
-            item["ports"] = ports_of(int(item["pid"]))
+            record = find_discovery(item)
+            if record:
+                # The discovery file is rewritten on every start, so its token
+                # outranks whatever a stale command line still carries.
+                item["csrf"] = str(record.get("csrf") or item.get("csrf") or "")
+                for key in ("http_port", "https_port"):
+                    if record.get(key):
+                        item[key] = int(record[key])
+            if not (item.get("http_port") or item.get("https_port")):
+                # Pre-2.37 builds publish no ports there; fall back to netstat.
+                item["ports"] = ports_of(int(item["pid"]))
             discovered.append(item)
 
     if not discovered:
@@ -586,7 +726,7 @@ def build_snapshot(
     )
     last = error_snapshot("Antigravity quota request failed")
     for server in ranked:
-        if not server.get("ports"):
+        if not _probe_targets(server):
             last = error_snapshot("Open Antigravity -- language server has no port")
             continue
         snap = _probe_server(server, opener=opener, now=now, timeout=timeout)
