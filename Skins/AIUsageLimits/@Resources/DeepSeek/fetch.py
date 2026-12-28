@@ -10,7 +10,7 @@ Token lookup:
   1. DEEPSEEK_API_KEY environment variable
   2. ~/.deepseek/credentials.json -> api_key
 
-Maintains the carry_forward contract established by Grok and Claude:
+Maintains the carry_forward contract established across AIUsageLimits:
 a temporary network failure preserves the last known good reading rather
 than flashing a blank or 0 balance.
 """

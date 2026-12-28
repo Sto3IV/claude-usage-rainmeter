@@ -1,7 +1,7 @@
 """Build a validating Rainmeter .rmskin (ZIP + 16-byte RMSKIN footer).
 
-Packages all three skins under the single AIUsageLimits root config, so one
-install gives Claude, Grok and Antigravity.
+Packages all skins under the single AIUsageLimits root config, so one
+install gives DeepSeek, Antigravity, and legacy Claude.
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 # AI Usage Limits & Before Dawn RM Bar
 
-Rainmeter skins and unified desktop bar for AI coding plan limits and balances — featuring **DeepSeek API credits**, **Antigravity Gemini quota**, and **Grok SuperGrok billing** (with legacy **Claude Code** support).
+Rainmeter skins and unified desktop bar for AI coding plan limits and balances — featuring **DeepSeek API credits** and **Antigravity Gemini quota** (with legacy **Claude Code** support).
 
 [![GitHub release](https://img.shields.io/github/v/release/Sto3IV/claude-usage-rainmeter)](https://github.com/Sto3IV/claude-usage-rainmeter/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -18,25 +18,22 @@ This repository provides two ways to track your AI development usage and quotas 
 | --- | --- | --- | --- |
 | **DeepSeek** | **USD Balance** (top) + **CNY Balance** (bottom) | every **5 min** | `api.deepseek.com/user/balance` with live FX conversion |
 | **Antigravity** | Session (5h) + Weekly (7d) Gemini quota | every **5 min** | Local Antigravity language server |
-| **Grok** | Weekly SuperGrok used | every **5 min** | Grok CLI billing endpoint, falling back to local session |
 | *Claude (Legacy)* | Session (5h) + Weekly (7d) used | every **2 min** | `api.anthropic.com/api/oauth/usage` |
 
 ---
 
 ## Before Dawn RM Bar
 
-The integrated bar places all three active AI services directly into your desktop aesthetic:
+The integrated bar places your active AI services directly into your desktop aesthetic:
 
-- **Left Block**: System CPU, RAM, and Disk graphs.
-- **Center Panels (3 inline)**:
+- **Left Block**: System CPU, RAM, and Internet graphs.
+- **Center Panels (2 side-by-side)**:
   - **DEEPSEEK** (Blue accent `#4D6BFE`):
-    - Top row: **USD Balance** (`$16.24`) with top-up status.
-    - Bottom row: **CNY Balance** (`¥108.34`) with live conversion rate.
-  - **ANTIGRAVITY** (Cyan/Teal accent `#00FFFF`):
+    - Top row: **USD Balance** (`$16.24`).
+    - Bottom row: **CNY Balance** (`¥108.34`) with live conversion rate and consolidated `Last Updated` indicator.
+  - **ANTIGRAVITY** (Blue accent `66,133,244`):
     - Top row: 5-hour rolling session quota bar + countdown to reset.
     - Bottom row: Weekly 7-day quota bar + countdown to reset.
-  - **GROK** (White/Gray accent `#E0E0E0`):
-    - Single compact weekly billing bar + countdown.
 - **Right Block**: Typography clock and date, anchored cleanly at bottom margin `y=237`.
 
 A single Lua controller (`Skins/Before Dawn RM Bar/@Resources/aiusage.lua`) drives all panels: it monitors JSON data snapshots, computes reset countdowns locally every second, and invokes background fetchers on dedicated timers without freezing the UI.
@@ -49,7 +46,6 @@ If you prefer separate floating panels:
 
 - **DeepSeek Widget** (`210×144`): Shows top-line USD balance and bottom-line CNY balance with custom progress bars and conversion details.
 - **Antigravity Widget** (`210×144`): Illustro styling for 5h/7d Gemini quotas.
-- **Grok Widget** (`210×94`): Illustro styling for weekly SuperGrok usage.
 - **Claude Widget** (`210×144`): Legacy widget for Anthropic usage.
 
 ---
@@ -71,7 +67,6 @@ Each fetcher automatically loads credentials from local environment variables or
 | Service | Environment Variable | Configuration File Fallback |
 | --- | --- | --- |
 | **DeepSeek** | `DEEPSEEK_API_KEY` | `%USERPROFILE%\.deepseek\credentials.json` (`{"api_key": "sk-..."}`) |
-| **Grok** | `GROK_AUTH` or `XAI_API_KEY` | `%USERPROFILE%\.grok\auth.json` |
 | **Antigravity** | Auto-detected | `%USERPROFILE%\.gemini\<app_data_dir>\daemon\hub_<port>.json` (`csrfToken`), `--csrf_token` on pre-2.37 builds |
 | **Claude** | `CLAUDE_CODE_OAUTH_TOKEN` | `%USERPROFILE%\.claude\.credentials.json` |
 
@@ -131,14 +126,11 @@ py -3 -m unittest discover -s Skins/AIUsageLimits/DeepSeek/tests
 # Antigravity Gemini quota test suite (26 tests)
 py -3 -m unittest discover -s Skins/AIUsageLimits/Antigravity/tests
 
-# Grok billing test suite (32 tests)
-py -3 -m unittest discover -s Skins/AIUsageLimits/Grok/tests
-
-# Claude legacy test suite (22 tests)
+# Claude legacy test suite (25 tests)
 py -3 -m unittest discover -s Skins/AIUsageLimits/Claude/tests
 ```
 
-All 97 unit tests run hermetically with zero external network calls using pre-recorded fixtures.
+All 68 unit tests run hermetically with zero external network calls using pre-recorded fixtures.
 
 ---
 
@@ -150,19 +142,16 @@ flowchart TD
         DS["api.deepseek.com/user/balance"]
         FX["open.er-api.com (USD/CNY FX)"]
         AG["Antigravity Language Server"]
-        GK["Grok Billing Endpoint"]
     end
 
     subgraph FetchEngines["@Resources Fetchers (Python 3.12)"]
         F_DS["DeepSeek/fetch.py\n(Dual Currency USD & CNY)"]
         F_AG["Antigravity/fetch.py\n(Quota Calculation)"]
-        F_GK["Grok/fetch.py\n(Credits & Usage)"]
     end
 
     subgraph Snapshots["Atomic State Snapshots (JSON)"]
         S_DS["@Resources/DeepSeek/snapshot.json"]
         S_AG["@Resources/Antigravity/snapshot.json"]
-        S_GK["@Resources/Grok/snapshot.json"]
     end
 
     subgraph Consumers["Rainmeter Presentation Layer"]
@@ -174,20 +163,16 @@ flowchart TD
     DS --> F_DS
     FX --> F_DS
     AG --> F_AG
-    GK --> F_GK
 
     F_DS --> S_DS
     F_AG --> S_AG
-    F_GK --> S_GK
 
     S_DS --> LUA
     S_AG --> LUA
-    S_GK --> LUA
 
     LUA --> BAR
     S_DS --> WIDGETS
     S_AG --> WIDGETS
-    S_GK --> WIDGETS
 ```
 
 ---

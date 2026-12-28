@@ -1,8 +1,9 @@
 -- AI usage panels for Before Dawn RM Bar.
 --
--- Consolidates what used to be three separate AIUsageLimits skins: reads their
--- snapshot.json files, recomputes the reset countdowns locally every tick, and
--- schedules the shipped fetch.cmd for each service on its own timer.
+-- Consolidates the active AIUsageLimits panels (DeepSeek and Antigravity):
+-- reads their snapshot.json files, recomputes the reset countdowns locally
+-- every tick, and schedules the shipped fetch.cmd for each service on its own
+-- timer.
 --
 -- The fetchers and snapshots stay in Skins\AIUsageLimits\@Resources\ so there is
 -- exactly one copy of them. This script only reads.
@@ -28,7 +29,6 @@ STALE_FLOOR = 600
 SERVICES = {
     { prefix = "DeepSeek", dir = "DeepSeek",    measure = "MeasureFetchDeepSeek", every = FETCH_EVERY_DEEPSEEK, session = false },
     { prefix = "Anti",     dir = "Antigravity", measure = "MeasureFetchAnti",     every = FETCH_EVERY_REMOTE,   session = true  },
-    { prefix = "Grok",     dir = "Grok",        measure = "MeasureFetchGrok",     every = FETCH_EVERY_REMOTE,   session = false },
 }
 
 function Initialize()
@@ -52,8 +52,8 @@ end
 
 -- RunCommand's number value is 0 while the process is alive. A second Run
 -- is error 101 and is dropped. Advancing lastFetch on the bang anyway made a
--- stuck Hide process look "scheduled" -- Grok sat 22h on a dead percent until
--- someone refreshed the skin. Kill the stuck process; Run on the next tick.
+-- stuck Hide process look "scheduled" -- a panel could sit hours on a dead
+-- reading until someone refreshed the skin. Kill the stuck process; Run on the next tick.
 local function fetch_is_running(name)
     local measure = SKIN:GetMeasure(name)
     if not measure then
@@ -281,7 +281,7 @@ end
 --=============================================================================
 
 -- Only bang Rainmeter when the rendered value actually changed. Meters carry
--- DynamicVariables=1, so a set is enough -- but at 1Hz across three services
+-- DynamicVariables=1, so a set is enough -- but at 1Hz across all services
 -- that would be a lot of pointless traffic.
 local function put(svc, suffix, value)
     if svc.shown[suffix] == value then
