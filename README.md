@@ -5,6 +5,8 @@ Rainmeter skins and unified desktop bar for AI coding plan limits and balances â
 [![GitHub release](https://img.shields.io/github/v/release/Sto3IV/claude-usage-rainmeter)](https://github.com/Sto3IV/claude-usage-rainmeter/releases/latest)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+![Before Dawn RM Bar](screenshots/bar-1200.png)
+
 ---
 
 ## Overview
@@ -41,6 +43,8 @@ A single Lua controller (`Skins/Before Dawn RM Bar/@Resources/aiusage.lua`) driv
 ---
 
 ## Standalone Illustro Widgets
+
+![AIUsageLimits Standalone Widgets](screenshots/widgets.png)
 
 If you prefer separate floating panels:
 
